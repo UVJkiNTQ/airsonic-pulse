@@ -20,9 +20,11 @@ package org.airsonic.player.repository;
 
 import org.airsonic.player.domain.ApiKey;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
@@ -44,4 +46,16 @@ public interface ApiKeyRepository extends JpaRepository<ApiKey, Integer> {
     @Query("select count(k) from ApiKey k where k.username = :username"
             + " and (k.expiresAt is null or k.expiresAt > :now)")
     long countUnexpired(@Param("username") String username, @Param("now") Instant now);
+
+    /**
+     * Atomically refresh {@code last_used} when it is null or older than {@code threshold}. The
+     * staleness check lives in the WHERE clause, so concurrent auth hits on the same key (e.g. a
+     * client library-sync firing many parallel /rest requests) cannot read-modify-write the same
+     * row and trip MariaDB's optimistic-lock detection ("Record has changed since last read",
+     * error 1020), which otherwise aborts the write at commit time on every contended request.
+     */
+    @Modifying
+    @Transactional
+    @Query("UPDATE ApiKey k SET k.lastUsed = :now WHERE k.id = :id AND (k.lastUsed IS NULL OR k.lastUsed < :threshold)")
+    int markUsed(@Param("id") Integer id, @Param("now") Instant now, @Param("threshold") Instant threshold);
 }

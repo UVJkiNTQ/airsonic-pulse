@@ -66,6 +66,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -850,5 +851,28 @@ public class MediaFileServiceTest {
         directory.setFileSize(4096L);
         directory.setDuration(null);
         assertFalse(MediaFileService.needsMetadataRetry(directory));
+    }
+
+    // getDescendantsOf carries @UnmodifiableResult, which requires every path to be unmodifiable (#380)
+    @SuppressWarnings("ImmutableListMutation") // the rejected add is the assertion
+    @Test
+    public void getDescendantsOfIsUnmodifiableOnEveryPath() {
+        MediaFile extra = new MediaFile();
+
+        MediaFile song = new MediaFile();
+        song.setMediaType(MediaType.MUSIC);
+        List<MediaFile> ofFile = mediaFileService.getDescendantsOf(song, false);
+        assertEquals(List.of(song), ofFile);
+        assertThrows(UnsupportedOperationException.class, () -> ofFile.add(extra));
+
+        // a directory with no children: the repository mock returns an empty list
+        when(settingsService.isFastCacheEnabled()).thenReturn(true);
+        MediaFile directory = new MediaFile();
+        directory.setMediaType(MediaType.DIRECTORY);
+        directory.setFolder(mockedFolder);
+        directory.setPath("empty");
+        List<MediaFile> ofDirectory = mediaFileService.getDescendantsOf(directory, false);
+        assertTrue(ofDirectory.isEmpty());
+        assertThrows(UnsupportedOperationException.class, () -> ofDirectory.add(extra));
     }
 }

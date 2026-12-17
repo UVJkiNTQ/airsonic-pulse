@@ -9,6 +9,10 @@ updates:
       - "dependencies"
     commit-message:
       prefix: "ci"
+    groups:
+      github-actions:
+        patterns:
+          - "*"
 
   - package-ecosystem: "maven"
     directory: "/"
@@ -25,3 +29,13 @@ updates:
         update-types: ["version-update:semver-patch"]
       - dependency-name: "org.liquibase:liquibase-core"
         update-types: ["version-update:semver-major"]
+      # vendored in repo/ and pinned
+      - dependency-name: "org.fourthline.cling:*"
+      - dependency-name: "org.seamless:*"
+      - dependency-name: "com.hoodcomputing:natpmp"
+      # licence check cannot read 4.x; annotations only, via the MariaDB driver
+      - dependency-name: "org.checkerframework:checker-qual"
+        update-types: ["version-update:semver-major"]
+      # CXF 4.2 and later target Spring Boot 4; remove with that upgrade
+      - dependency-name: "org.apache.cxf:*"
+        versions: ["[4.2,)"]

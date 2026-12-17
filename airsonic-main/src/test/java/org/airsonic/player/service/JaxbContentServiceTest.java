@@ -42,6 +42,7 @@ import org.subsonic.restapi.AlbumID3;
 import org.subsonic.restapi.ArtistID3;
 import org.subsonic.restapi.Child;
 import org.subsonic.restapi.Contributor;
+import org.subsonic.restapi.DiscTitle;
 import org.subsonic.restapi.MediaType;
 import org.subsonic.restapi.Response;
 import org.subsonic.restapi.SearchResult3;
@@ -62,6 +63,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 
@@ -1575,6 +1577,62 @@ class JaxbContentServiceTest {
             String json = serialize(jaxbArtist, "json");
 
             assertTrue(json.matches("(?s).*\"albumCount\"\\s*:\\s*3.*"), json);
+        }
+    }
+
+    // these three carry @UnmodifiableResult, which requires every path to be unmodifiable (#380)
+    @Nested
+    class ListMutabilityTest {
+
+        @SuppressWarnings("ImmutableListMutation") // the rejected add is the assertion
+        @Test
+        void splitMultiValueIsUnmodifiableOnEveryPath() {
+            List<String> empty = JaxbContentService.splitMultiValue(null);
+            assertThrows(UnsupportedOperationException.class, () -> empty.add("x"));
+
+            List<String> values = JaxbContentService.splitMultiValue("album\nlive");
+            assertEquals(List.of("album", "live"), values);
+            assertThrows(UnsupportedOperationException.class, () -> values.add("x"));
+        }
+
+        @SuppressWarnings("ImmutableListMutation") // the rejected add is the assertion
+        @Test
+        void buildDiscTitlesIsUnmodifiableOnEveryPath() {
+            DiscTitle extra = new DiscTitle();
+
+            List<DiscTitle> noTracks = JaxbContentService.buildDiscTitles(null);
+            assertThrows(UnsupportedOperationException.class, () -> noTracks.add(extra));
+
+            MediaFile untitled = new MediaFile();
+            untitled.setDiscNumber(1);
+            List<DiscTitle> noSubtitles = JaxbContentService.buildDiscTitles(List.of(untitled));
+            assertTrue(noSubtitles.isEmpty());
+            assertThrows(UnsupportedOperationException.class, () -> noSubtitles.add(extra));
+
+            MediaFile titled = new MediaFile();
+            titled.setDiscNumber(1);
+            titled.setDiscSubtitle("Disc one");
+            List<DiscTitle> titles = JaxbContentService.buildDiscTitles(List.of(titled));
+            assertEquals(1, titles.size());
+            assertThrows(UnsupportedOperationException.class, () -> titles.add(extra));
+        }
+
+        @SuppressWarnings("ImmutableListMutation") // the rejected add is the assertion
+        @Test
+        void buildContributorsIsUnmodifiableOnEveryPath() {
+            Contributor extra = new Contributor();
+
+            MediaFile none = mock(MediaFile.class);
+            when(none.getContributors()).thenReturn(null);
+            List<Contributor> empty = service.buildContributors(none);
+            assertThrows(UnsupportedOperationException.class, () -> empty.add(extra));
+
+            MediaFile credited = mock(MediaFile.class);
+            when(credited.getContributors()).thenReturn(Contributors.pack(List.of(
+                    new org.airsonic.player.domain.Contributor("composer", null, "John Williams"))));
+            List<Contributor> contributors = service.buildContributors(credited);
+            assertEquals(1, contributors.size());
+            assertThrows(UnsupportedOperationException.class, () -> contributors.add(extra));
         }
     }
 }

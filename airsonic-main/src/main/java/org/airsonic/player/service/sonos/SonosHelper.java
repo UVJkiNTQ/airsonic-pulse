@@ -109,6 +109,7 @@ public class SonosHelper {
         podcasts.setId(SonosService.ID_PODCASTS);
         podcasts.setTitle("Podcasts");
 
+        // fixed-size by design: callers only read it
         return Arrays.asList(shuffle, library, playlists, starred, albumlists, podcasts);
     }
 
@@ -133,7 +134,8 @@ public class SonosHelper {
 
     public List<AbstractMedia> forShuffleArtist(int mediaFileId, int count, String username, HttpServletRequest request) {
         MediaFile artist = mediaFileService.getMediaFile(mediaFileId);
-        List<MediaFile> songs = filterMusic(mediaFileService.getDescendantsOf(artist, false));
+        // filterMusic returns an unmodifiable list; shuffle needs List.set
+        List<MediaFile> songs = new ArrayList<>(filterMusic(mediaFileService.getDescendantsOf(artist, false)));
         Collections.shuffle(songs);
         songs = songs.subList(0, Math.min(count, songs.size()));
         return forMediaFiles(songs, username, request);
@@ -154,7 +156,8 @@ public class SonosHelper {
     public List<AbstractMedia> forRadioArtist(int mediaFileId, int count, String username, HttpServletRequest request) {
         MediaFile artist = mediaFileService.getMediaFile(mediaFileId);
         List<MusicFolder> musicFolders = mediaFolderService.getMusicFoldersForUser(username);
-        List<MediaFile> songs = filterMusic(lastFmService.getSimilarSongsByMediaFile(artist, count, musicFolders));
+        // filterMusic returns an unmodifiable list; shuffle needs List.set
+        List<MediaFile> songs = new ArrayList<>(filterMusic(lastFmService.getSimilarSongsByMediaFile(artist, count, musicFolders)));
         Collections.shuffle(songs);
         songs = songs.subList(0, Math.min(count, songs.size()));
         return forMediaFiles(songs, username, request);
@@ -475,6 +478,7 @@ public class SonosHelper {
         songs.setCanPlay(true);
         songs.setTitle("Starred Songs");
 
+        // fixed-size by design: callers only read it
         return Arrays.asList(artists, albums, songs);
     }
 
@@ -527,6 +531,7 @@ public class SonosHelper {
         songs.setId(SonosService.ID_SEARCH_SONGS);
         songs.setTitle("Songs");
 
+        // fixed-size by design: callers only read it
         return Arrays.asList(artists, albums, songs);
     }
 

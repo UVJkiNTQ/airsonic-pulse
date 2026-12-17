@@ -48,4 +48,14 @@ public interface ApiKeyRepository extends JpaRepository<ApiKey, Integer> {
     @Transactional
     @Query("UPDATE ApiKey k SET k.lastUsed = :now WHERE k.id = :id AND (k.lastUsed IS NULL OR k.lastUsed < :threshold)")
     int markUsed(@Param("id") Integer id, @Param("now") Instant now, @Param("threshold") Instant threshold);
+
+    /**
+     * Number of the user's keys that work at {@code now} or can be made to work again: every
+     * key without an expiry or expiring after {@code now}, enabled or disabled. A disabled key
+     * counts because its owner can enable it again; an expired key does not, because nothing
+     * changes an expiry once the key exists.
+     */
+    @Query("select count(k) from ApiKey k where k.username = :username"
+            + " and (k.expiresAt is null or k.expiresAt > :now)")
+    long countUnexpired(@Param("username") String username, @Param("now") Instant now);
 }

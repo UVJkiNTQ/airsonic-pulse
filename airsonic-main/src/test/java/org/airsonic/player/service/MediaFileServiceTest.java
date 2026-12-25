@@ -589,8 +589,6 @@ public class MediaFileServiceTest {
                 (Map<Integer, Pair<Integer, Instant>>) ReflectionTestUtils.getField(mediaFileService, "lastPlayed");
         lastPlayed.put(player.getId(), Pair.of(file.getId(), Instant.now().minusSeconds(10)));
 
-        when(mediaFileRepository.existsById(30)).thenReturn(true);
-
         assertDoesNotThrow(() -> mediaFileService.incrementPlayCount(player, file));
         assertEquals(1, file.getPlayCount());
         assertNotNull(file.getLastPlayed());

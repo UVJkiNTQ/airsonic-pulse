@@ -23,6 +23,7 @@ import com.google.common.util.concurrent.AtomicDouble;
 import org.airsonic.player.domain.entity.StarredAlbum;
 import org.airsonic.player.repository.AtomicDoubleConverter;
 import org.airsonic.player.repository.AtomicIntegerConverter;
+import org.hibernate.annotations.DynamicUpdate;
 
 import jakarta.persistence.*;
 
@@ -38,6 +39,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * @version $Id$
  */
 @Entity
+@DynamicUpdate // a save must not write back columns it did not change, e.g. the play count
 @Table(name = "album", uniqueConstraints = @UniqueConstraint(columnNames = {"artist","name"}))
 public class Album {
 

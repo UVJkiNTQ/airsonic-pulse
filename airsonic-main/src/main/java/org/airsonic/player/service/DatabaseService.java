@@ -23,6 +23,7 @@ package org.airsonic.player.service;
 import liquibase.CatalogAndSchema;
 import liquibase.Scope;
 import liquibase.Scope.ScopedRunner;
+import liquibase.changelog.ChangeLogHistoryServiceFactory;
 import liquibase.changelog.ChangeLogParameters;
 import liquibase.command.CommandScope;
 import liquibase.command.core.DiffChangelogCommandStep;
@@ -91,6 +92,9 @@ import static java.util.stream.Collectors.joining;
 @Service
 public class DatabaseService {
     private static final Logger LOG = LoggerFactory.getLogger(DatabaseService.class);
+
+    /** Author of the change sets in an export */
+    private static final String EXPORT_AUTHOR = "airsonic-data";
 
     private static final DateTimeFormatter DATE_TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmmss");
 
@@ -202,7 +206,7 @@ public class DatabaseService {
     }
 
     ThrowingBiFunction<Path, Connection, Boolean, Exception> exportFunction = (tmpPath,
-            connection) -> generateChangeLog(tmpPath, connection, "data", "airsonic-data", makeDiffOutputControl());
+            connection) -> generateChangeLog(tmpPath, connection, "data", EXPORT_AUTHOR, makeDiffOutputControl());
 
     Function<Path, Consumer<Connection>> importFunction = p -> LambdaUtils.uncheckConsumer(
             connection -> runLiquibaseUpdate(connection, p));
@@ -262,15 +266,46 @@ public class DatabaseService {
                 brokerTemplate.convertAndSend("/topic/importStatus", "Nothing imported");
             } else {
                 backup();
-                brokerTemplate.convertAndSend("/topic/importStatus", "Importing XML");
-                databaseDao.importDB(importFunction.apply(p));
-                brokerTemplate.convertAndSend("/topic/importStatus", "Import complete. Cleaning up...");
-                cleanup(p);
+                importOrRestore(p);
             }
             brokerTemplate.convertAndSend("/topic/importStatus", "ended");
         } finally {
             this.dbOperationLock.unlock();
         }
+    }
+
+    /**
+     * The import empties the tables first and backup() only covers file based HSQLDB, so save the current data
+     * and put it back if the import fails. The saved data and the files of a failed import are kept.
+     */
+    private void importOrRestore(Path p) {
+        Path savedData = homeConfig.getAirsonicHome().resolve("backups")
+                .resolve(String.format("airsonic.preImportDB.%s.%d", LocalDateTime.now().format(DATE_TIME_FORMATTER), System.currentTimeMillis()));
+        try {
+            databaseDao.exportDB(savedData, exportFunction);
+        } catch (Exception e) {
+            LOG.error("Could not save the current data to {}. Import cancelled", savedData, e);
+            brokerTemplate.convertAndSend("/topic/importStatus", "Import cancelled: could not save the current data, check logs...");
+            return;
+        }
+
+        brokerTemplate.convertAndSend("/topic/importStatus", "Importing XML");
+        try {
+            databaseDao.importDB(importFunction.apply(p));
+        } catch (Exception e) {
+            LOG.error("DB import from {} failed. Restoring the previous data", p, e);
+            brokerTemplate.convertAndSend("/topic/importStatus", "Import failed, check logs. Restoring the previous data...");
+            try {
+                databaseDao.importDB(importFunction.apply(savedData));
+                brokerTemplate.convertAndSend("/topic/importStatus", "Previous data restored");
+            } catch (Exception x) {
+                LOG.error("Could not restore the previous data. It is saved in {}", savedData, x);
+                brokerTemplate.convertAndSend("/topic/importStatus", "Restore failed. The previous data is saved in " + savedData);
+            }
+            return;
+        }
+        brokerTemplate.convertAndSend("/topic/importStatus", "Import complete. Cleaning up...");
+        cleanup(p);
     }
 
     private void runLiquibaseUpdate(Connection connection, Path p) throws Exception {
@@ -292,21 +327,29 @@ public class DatabaseService {
     }
 
     private static void truncateAll(Database db) throws Exception {
-        String sql = TABLE_ORDER.stream().flatMap(t -> t.stream())
-                .map(t -> "delete from " + t).collect(joining("; "));
+        // Forget earlier imports: Liquibase skips change sets it has already run, so importing the same
+        // files again would leave the tables empty.
+        String changeLogTable = db.escapeTableName(db.getLiquibaseCatalogName(), db.getLiquibaseSchemaName(),
+                db.getDatabaseChangeLogTableName());
+        String sql = Stream.concat(
+                TABLE_ORDER.stream().flatMap(t -> t.stream()).map(t -> "delete from " + t),
+                Stream.of("delete from " + changeLogTable + " where author = '" + EXPORT_AUTHOR + "'"))
+                .collect(joining("; "));
         CommandScope commandScope = new CommandScope(ExecuteSqlCommandStep.COMMAND_NAME);
         commandScope.addArgumentValue(ExecuteSqlCommandStep.SQL_ARG, sql);
         commandScope.addArgumentValue(ExecuteSqlCommandStep.DELIMITER_ARG, ";");
         commandScope.addArgumentValue(DbUrlConnectionArgumentsCommandStep.DATABASE_ARG, db);
         commandScope.execute();
+        // drop the cached history too, it still lists the import change sets deleted above
+        Scope.getCurrentScope().getSingleton(ChangeLogHistoryServiceFactory.class).resetAll();
     }
 
     private static List<List<String>> TABLE_ORDER = Arrays.asList(
             Arrays.asList("users", "music_folder", "transcoding", "player"),
-            Arrays.asList("music_folder_user", "user_credentials", "user_settings", "player_transcoding"),
+            Arrays.asList("music_folder_user", "user_credentials", "user_settings", "player_transcoding", "api_key"),
             Arrays.asList("media_file", "music_file_info"),
-            Arrays.asList("playlist", "play_queue", "internet_radio"),
-            Arrays.asList("playlist_file", "playlist_user", "play_queue_file"),
+            Arrays.asList("playlist", "play_queue", "internet_radio", "lyrics"),
+            Arrays.asList("playlist_file", "playlist_user", "play_queue_file", "structured_lyrics_line"),
             Arrays.asList("album", "artist", "genre"),
             Arrays.asList("podcast_channel", "share"),
             Arrays.asList("cover_art"),

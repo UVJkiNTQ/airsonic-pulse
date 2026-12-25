@@ -198,6 +198,7 @@ class DatabaseServiceTest {
         // Arrange
         Path filePath = Files.createTempFile(tempDir, "airsonic.exportDB", ".xml");
         when(settingsService.getDatabaseUrl()).thenReturn(String.format("jdbc:hsqldb:file:%s;", filePath));
+        when(homeConfig.getAirsonicHome()).thenReturn(tempDir);
         doNothing().when(databaseDao).importDB(any());
 
         // Act
@@ -207,6 +208,32 @@ class DatabaseServiceTest {
         assertFalse(filePath.toFile().exists());
         verify(databaseDao).importDB(any());
         verify(brokerTemplate, times(7)).convertAndSend(anyString(), anyString());
+    }
+
+    @Test
+    void failedImportRestoresPreviousDataAndKeepsFiles(@TempDir Path importDir, @TempDir Path home) throws Exception {
+        Files.createFile(importDir.resolve("0.xml"));
+        when(homeConfig.getAirsonicHome()).thenReturn(home);
+        doThrow(new IllegalStateException("bad file")).doNothing().when(databaseDao).importDB(any());
+
+        databaseService.importDB(importDir);
+
+        verify(databaseDao, times(2)).importDB(any());
+        verify(brokerTemplate).convertAndSend("/topic/importStatus", "Previous data restored");
+        verify(brokerTemplate, never()).convertAndSend("/topic/importStatus", "Import complete. Cleaning up...");
+        assertTrue(Files.exists(importDir.resolve("0.xml")));
+    }
+
+    @Test
+    void importIsCancelledWhenCurrentDataCannotBeSaved(@TempDir Path importDir, @TempDir Path home) throws Exception {
+        Files.createFile(importDir.resolve("0.xml"));
+        when(homeConfig.getAirsonicHome()).thenReturn(home);
+        when(databaseDao.exportDB(any(), any())).thenThrow(new Exception("disk full"));
+
+        databaseService.importDB(importDir);
+
+        verify(databaseDao, never()).importDB(any());
+        assertTrue(Files.exists(importDir.resolve("0.xml")));
     }
 
     @ParameterizedTest

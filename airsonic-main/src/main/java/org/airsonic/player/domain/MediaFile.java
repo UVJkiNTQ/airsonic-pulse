@@ -25,6 +25,7 @@ import org.airsonic.player.build.UnmodifiableResult;
 import org.airsonic.player.util.FileUtil;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.hibernate.annotations.DynamicUpdate;
 
 import jakarta.persistence.*;
 
@@ -46,6 +47,7 @@ import java.util.regex.Pattern;
  * @version $Id$
  */
 @Entity
+@DynamicUpdate // a save must not write back columns it did not change, e.g. the play count
 @Table(name = "media_file")
 public class MediaFile {
 

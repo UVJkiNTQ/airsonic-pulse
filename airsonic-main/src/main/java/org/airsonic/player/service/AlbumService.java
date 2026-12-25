@@ -514,6 +514,13 @@ public class AlbumService {
                 return saved;
             }
         }
+        if (album.getId() != null) {
+            // the scanner holds albums for a whole scan; do not write back an outdated play count
+            albumRepository.findById(album.getId()).ifPresent(stored -> {
+                album.setPlayCount(stored.getPlayCount());
+                album.setLastPlayed(stored.getLastPlayed());
+            });
+        }
         return albumRepository.save(album);
     }
 

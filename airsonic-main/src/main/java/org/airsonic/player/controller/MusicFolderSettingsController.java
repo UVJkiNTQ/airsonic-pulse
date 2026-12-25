@@ -48,6 +48,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.servlet.mvc.support.RedirectAttributes;
 
+import java.nio.file.Files;
 import java.util.Comparator;
 import java.util.List;
 
@@ -126,6 +127,19 @@ public class MusicFolderSettingsController {
     }
 
     private void expunge() {
+        if (mediaScannerService.isScanning()) {
+            LOG.warn("Media library is being scanned. Skipping cleanup.");
+            return;
+        }
+        // Files of an unreachable folder are marked missing; deleting them would lose their play counts for good.
+        List<MusicFolder> unreachable = mediaFolderService.getAllMusicFolders(false, true).stream()
+                .filter(f -> !Files.exists(f.getPath())).toList();
+        if (!unreachable.isEmpty()) {
+            LOG.warn("Skipping cleanup, these enabled music folders are not reachable: {}. Reconnect, disable or delete them first.",
+                    unreachable.stream().map(MusicFolder::getName).toList());
+            return;
+        }
+
         // to be before dao#expunge
         MediaLibraryStatistics statistics = indexManager.getStatistics();
         if (statistics != null) {

@@ -12,6 +12,7 @@ import org.airsonic.player.domain.Genre;
 import org.airsonic.player.domain.MediaFile;
 import org.airsonic.player.domain.MusicFolder;
 import org.airsonic.player.domain.MusicFolder.Type;
+import org.airsonic.player.domain.Player;
 import org.airsonic.player.domain.SearchCriteria;
 import org.airsonic.player.domain.SearchResult;
 import org.airsonic.player.repository.GenreRepository;
@@ -34,11 +35,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Sort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.util.FileSystemUtils;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -59,6 +62,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.when;
 
 /**
@@ -339,6 +344,94 @@ public class MediaScannerServiceTestCase {
         TestCaseUtils.execScan(mediaScannerService);
 
         assertAlbumArtistReflected(musicFolder, "Retag405", "Various Artists", "RepA;RepB");
+    }
+
+    private List<Boolean> present(MusicFolder f, String dir) {
+        return mediaFileRepository.findByFolderAndParentPath(f, dir, Sort.by("path")).stream().map(MediaFile::isPresent).toList();
+    }
+
+    @Test
+    public void filesThatComeBackUnchangedAreRestoredByQuickScan() throws Exception {
+        createTwoTrackAlbum("Back", "ArtistBack");
+        MusicFolder f = scanNewFolder("back");
+        assertEquals(List.of(true, true), present(f, "Back"));
+        Path away = tempDir.resolve("away-back");
+        Files.move(temporaryFolder.resolve("Back"), away);
+        TestCaseUtils.execScan(mediaScannerService);
+        assertEquals(List.of(false, false), present(f, "Back"));
+        Files.move(away, temporaryFolder.resolve("Back"));
+        TestCaseUtils.execScan(mediaScannerService);
+        assertEquals(List.of(true, true), present(f, "Back"));
+    }
+
+    @Test
+    public void reenabledFolderIsRestoredByQuickScan() throws Exception {
+        createTwoTrackAlbum("Dis", "ArtistDis");
+        MusicFolder f = scanNewFolder("dis");
+        f.setEnabled(false);
+        musicFolderRepository.save(f);
+        mediaFolderService.clearMusicFolderCache();
+        TestCaseUtils.execScan(mediaScannerService);
+        f.setEnabled(true);
+        musicFolderRepository.save(f);
+        mediaFolderService.clearMusicFolderCache();
+        TestCaseUtils.execScan(mediaScannerService);
+        assertEquals(List.of(true, true), present(f, "Dis"));
+    }
+
+    @Test
+    public void artistAlbumCountDropsWhenAlbumIsRemoved() throws Exception {
+        createTwoTrackAlbum("One", "CountArtist");
+        createTwoTrackAlbum("Two", "CountArtist");
+        scanNewFolder("count");
+        TestCaseUtils.execScan(mediaScannerService);
+        assertEquals(2, artistService.getArtist("CountArtist").getAlbumCount());
+        FileSystemUtils.deleteRecursively(temporaryFolder.resolve("Two"));
+        TestCaseUtils.execScan(mediaScannerService);
+        TestCaseUtils.execScan(mediaScannerService);
+        assertEquals(1, artistService.getArtist("CountArtist").getAlbumCount());
+    }
+
+    @Test
+    public void oneFailingFileDoesNotHideItsSiblings() throws Exception {
+        createTwoTrackAlbum("Fail", "ArtistFail");
+        MusicFolder f = scanNewFolder("fail");
+        assertEquals(List.of(true, true), present(f, "Fail"));
+        Files.copy(temporaryFolder.resolve("Fail/01.mp3"), temporaryFolder.resolve("Fail/03.mp3"));
+        doThrow(new DataIntegrityViolationException("simulated"))
+            .when(mediaFileService).updateMediaFile(argThat(m -> m != null && m.getPath().endsWith("03.mp3")));
+        TestCaseUtils.execScan(mediaScannerService);
+        assertEquals(List.of(true, true), present(f, "Fail"));
+    }
+
+    @Test
+    public void firstPlayIsCounted() throws Exception {
+        createTwoTrackAlbum("Play", "ArtistPlay");
+        MusicFolder f = scanNewFolder("play");
+        MediaFile song = mediaFileRepository.findByFolderAndParentPath(f, "Play", Sort.by("path")).getFirst();
+        Player p = new Player();
+        p.setId(987654);
+        mediaFileService.incrementPlayCount(p, song);
+        assertEquals(1, mediaFileRepository.findById(song.getId()).orElseThrow().getPlayCount());
+    }
+
+    @Test
+    public void savingAnOldCopyKeepsThePlayCount() throws Exception {
+        createTwoTrackAlbum("Stale", "ArtistStale");
+        MusicFolder f = scanNewFolder("stale");
+        MediaFile oldCopy = albumFolderRow(f, "Stale");
+        Album oldAlbum = albumService.getAlbumByArtistAndName("ArtistStale", "Stale").orElseThrow();
+        MediaFile song = mediaFileRepository.findByFolderAndParentPath(f, "Stale", Sort.by("path")).getFirst();
+        Player p = new Player();
+        p.setId(987655);
+        mediaFileService.incrementPlayCount(p, song);
+
+        // the scanner saves rows it loaded before the play
+        mediaFileService.updateMediaFile(oldCopy);
+        albumService.save(oldAlbum);
+
+        assertEquals(1, albumFolderRow(f, "Stale").getPlayCount());
+        assertEquals(1, albumService.getAlbumByArtistAndName("ArtistStale", "Stale").orElseThrow().getPlayCount());
     }
 
     private List<Path> createTwoTrackAlbum(String albumName, String albumArtist) throws Exception {
@@ -911,7 +1004,7 @@ public class MediaScannerServiceTestCase {
         file.setArtistSortName(artistSortName);
         ReflectionTestUtils.invokeMethod(mediaScannerService, "updateArtist",
             null, file, null, ARTIST_AGG_SCAN_TIME,
-            new HashMap<String, AtomicInteger>(), artists);
+            new HashMap<String, AtomicInteger>(), artists, false);
     }
 
     @Test

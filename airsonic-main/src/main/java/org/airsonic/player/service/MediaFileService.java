@@ -269,6 +269,8 @@ public class MediaFileService {
         return !minimizeDiskAccess
                 && !mediaFile.isIndexedTrack() // ignore virtual track
                 && (mediaFile.getVersion() < MediaFile.VERSION
+                    // a row marked missing whose file is back (remounted drive, re-enabled folder)
+                    || (!mediaFile.isPresent() && mediaFile.getFolder().isEnabled() && !mediaFile.getFolder().isDeleted())
                     || settingsService.getFullScan()
                     || mediaFile.isChanged()
                     || needsMetadataRetry(mediaFile)
@@ -328,6 +330,7 @@ public class MediaFileService {
                         createIndexedTracks(mediaFile);
                         // update media file
                         mediaFile.setChanged(mediaChanged.compareTo(cueChanged) >= 0 ? mediaChanged : cueChanged);
+                        mediaFile.setPresent(true);
                         // stamp the base row so a VERSION bump doesn't re-materialise the
                         // indexed tracks on every scan (#341) — this branch bypasses
                         // updateMediaFileByFile, which stamps the plain-file path
@@ -393,7 +396,12 @@ public class MediaFileService {
         // Make sure children are stored and up-to-date in the database.
         try {
             if (!minimizeDiskAccess) {
-                resultStream = Optional.ofNullable(updateChildren(parent)).map(x -> x.parallelStream()).orElse(null);
+                try {
+                    resultStream = Optional.ofNullable(updateChildren(parent)).map(x -> x.parallelStream()).orElse(null);
+                } catch (RuntimeException e) {
+                    // Use the stored children: an empty result would mark the whole subtree as missing.
+                    LOG.warn("Could not update the children of {}. Using the stored ones", parent.getPath(), e);
+                }
             }
 
             if (resultStream == null) {
@@ -1012,16 +1020,23 @@ public class MediaFileService {
                     Path relativePath = folder.getPath().relativize(x);
                     if (includeMediaFileByPath(x)) {
                         MediaFile mediaFile = storedChildrenMap.remove(Pair.of(relativePath.toString(), MediaFile.NOT_INDEXED));
-                        if (mediaFile == null) { // Not found in database, must read from disk.
-                            mediaFile = createMediaFileByFile(relativePath, folder);
-                            if (mediaFile != null) {
-                                updateMediaFile(mediaFile);
+                        MediaFile storedFile = mediaFile;
+                        try {
+                            if (mediaFile == null) { // Not found in database, must read from disk.
+                                mediaFile = createMediaFileByFile(relativePath, folder);
+                                if (mediaFile != null) {
+                                    updateMediaFile(mediaFile);
+                                }
+                            } else if (!mediaFile.hasIndex()) {
+                                if (needsUpdate(mediaFile, false)) {
+                                    existingChildUpdated.set(true);
+                                }
+                                mediaFile = checkLastModified(mediaFile, false); // has to be false, only time it's called
                             }
-                        } else if (!mediaFile.hasIndex()) {
-                            if (needsUpdate(mediaFile, false)) {
-                                existingChildUpdated.set(true);
-                            }
-                            mediaFile = checkLastModified(mediaFile, false); // has to be false, only time it's called
+                        } catch (RuntimeException e) {
+                            // One bad file must not hide its siblings.
+                            LOG.warn("Could not update {} in folder {}. Will skip", relativePath, folder.getId(), e);
+                            mediaFile = storedFile;
                         }
                         if (mediaFile != null && x.equals(snapshotChildPath)) {
                             snapshotChild.set(mediaFile);
@@ -1037,9 +1052,13 @@ public class MediaFileService {
                     }
                     if (isEnableCueIndexing && includeCueSheetByPath(x)) {
                         LOG.debug("Cue indexing enabled");
-                        CueSheet cueSheet = getCueSheet(x);
-                        if (cueSheet != null) {
-                            cueSheets.put(relativePath.toString(), cueSheet);
+                        try {
+                            CueSheet cueSheet = getCueSheet(x);
+                            if (cueSheet != null) {
+                                cueSheets.put(relativePath.toString(), cueSheet);
+                            }
+                        } catch (RuntimeException e) {
+                            LOG.warn("Could not read cue sheet {}. Will skip", x, e);
                         }
                     }
                 });
@@ -1073,12 +1092,12 @@ public class MediaFileService {
             // storedChildrenMap) without synchronization, so iterating cue sheets in parallel was a
             // latent data race. A directory holds few cue sheets, so sequential costs nothing.
             indexedTracks = externalCueSheets.entrySet().stream()
-                    .flatMap(e -> processCueSheetEntry(e, parent, folder, bareFiles, storedChildrenMap, claimedBasePaths))
+                    .flatMap(e -> processCueSheetEntrySafely(e, parent, folder, bareFiles, storedChildrenMap, claimedBasePaths))
                     .toList();
             indexedTracks = Stream.concat(
                     indexedTracks.stream(),
                     embeddedCueSheets.entrySet().stream()
-                            .flatMap(e -> processCueSheetEntry(e, parent, folder, bareFiles, storedChildrenMap, claimedBasePaths)))
+                            .flatMap(e -> processCueSheetEntrySafely(e, parent, folder, bareFiles, storedChildrenMap, claimedBasePaths)))
                     .toList();
             result.addAll(indexedTracks);
         }
@@ -1088,7 +1107,13 @@ public class MediaFileService {
             String basePath = e.getKey();
             MediaFile base = e.getValue();
             List<MediaFile> tracks = createAudioBookTracks(base);
-            if (!CollectionUtils.isEmpty(tracks)) {
+            boolean wasMissing = !base.isPresent();
+            base.setPresent(true);
+            if (CollectionUtils.isEmpty(tracks)) {
+                if (wasMissing) {
+                    updateMediaFile(base);
+                }
+            } else {
                 base.setIndexPath(basePath); // update indexPath in mediaFile
                 updateMediaFile(base);
             }
@@ -1103,6 +1128,7 @@ public class MediaFileService {
             .map(m -> {
                 if (m.hasIndex()) {
                     m.setIndexPath(null);
+                    m.setPresent(true);
                     updateMediaFile(m);
                 }
                 return m;
@@ -1181,6 +1207,24 @@ public class MediaFileService {
     }
 
     /**
+     * Runs {@link #processCueSheetEntry}. If it fails, the audio files of the sheet are kept as plain files.
+     */
+    private Stream<MediaFile> processCueSheetEntrySafely(Map.Entry<String, CueSheet> entry,
+            MediaFile parent, MusicFolder folder,
+            Map<String, MediaFile> bareFiles,
+            Map<Pair<String, Double>, MediaFile> storedChildrenMap,
+            Set<String> claimedBasePaths) {
+        Map<String, MediaFile> bareFilesBefore = new HashMap<>(bareFiles);
+        try {
+            return processCueSheetEntry(entry, parent, folder, bareFiles, storedChildrenMap, claimedBasePaths).toList().stream();
+        } catch (RuntimeException e) {
+            LOG.warn("Could not index cue sheet {}. Will skip", entry.getKey(), e);
+            bareFiles.putAll(bareFilesBefore);
+            return Stream.empty();
+        }
+    }
+
+    /**
      * Resolves and materialises the indexed tracks for a single cue sheet entry — one FILE block
      * per audio file (multifile CUE support). External {@code .cue} sheets are processed before
      * embedded {@code .flac} cue sheets: {@code claimedBasePaths} records every base file already
@@ -1229,6 +1273,7 @@ public class MediaFileService {
                     return Stream.<MediaFile>empty();
                 }
                 base.setIndexPath(indexPath); // update indexPath in mediaFile
+                base.setPresent(true);
                 Instant mediaChanged = FileUtil.lastModified(base.getFullPath());
                 Instant cueChanged = FileUtil.lastModified(base.getFullIndexPath());
                 base.setChanged(mediaChanged.compareTo(cueChanged) >= 0 ? mediaChanged : cueChanged);
@@ -2013,10 +2058,12 @@ public class MediaFileService {
     public void updateMediaFile(@Nonnull MediaFile mediaFile) {
         mediaFileCache.removeMediaFile(mediaFile);
         if (mediaFile.getId() != null && mediaFileRepository.existsById(mediaFile.getId())) {
+            keepStoredPlayStats(mediaFile);
             mediaFileRepository.save(mediaFile);
         } else {
             mediaFileRepository.findByPathAndFolderAndStartPosition(mediaFile.getPath(), mediaFile.getFolder(), mediaFile.getStartPosition()).ifPresentOrElse(m -> {
                 mediaFile.setId(m.getId());
+                keepStoredPlayStats(mediaFile);
                 mediaFileRepository.save(mediaFile);
             }, () -> {
                     MusicFolder folder = mediaFile.getFolder();
@@ -2036,6 +2083,18 @@ public class MediaFileService {
     }
 
     /**
+     * Takes the play count and last played date from the database. The given object may have been loaded long
+     * before it is saved (a directory row is held while its whole subtree is scanned), and only
+     * {@link #incrementPlayCount} changes these fields.
+     */
+    private void keepStoredPlayStats(MediaFile mediaFile) {
+        mediaFileRepository.findById(mediaFile.getId()).ifPresent(stored -> {
+            mediaFile.setPlayCount(stored.getPlayCount());
+            mediaFile.setLastPlayed(stored.getLastPlayed());
+        });
+    }
+
+    /**
      * Increments the play count and last played date for the given media file and its
      * directory and album.
      */
@@ -2043,8 +2102,8 @@ public class MediaFileService {
     public void incrementPlayCount(Player player, MediaFile file) {
         Instant now = Instant.now();
 
-        Pair<Integer, Instant> lastPlayedInfo = lastPlayed.computeIfAbsent(player.getId(), k -> Pair.of(file.getId(), now));
-        if (lastPlayedInfo.getLeft() == file.getId()) {
+        Pair<Integer, Instant> lastPlayedInfo = lastPlayed.get(player.getId());
+        if (lastPlayedInfo != null && Objects.equals(lastPlayedInfo.getLeft(), file.getId())) {
             // duration is nullable (#322); an unknown-length file gets the 1.0s minimum
             // replay-debounce window instead of NPE-ing the whole play-count increment
             Double duration = file.getDuration();
@@ -2053,15 +2112,15 @@ public class MediaFileService {
                 return;
             }
         }
+        mediaFileRepository.incrementPlayCount(file.getId(), now);
+        mediaFileCache.removeMediaFile(file);
         file.setLastPlayed(now);
         file.setPlayCount(file.getPlayCount() + 1);
-        updateMediaFile(file);
 
         MediaFile parent = getParentOf(file);
         if (Objects.nonNull(parent) && !isRoot(parent)) {
-            parent.setLastPlayed(now);
-            parent.setPlayCount(parent.getPlayCount() + 1);
-            updateMediaFile(parent);
+            mediaFileRepository.incrementPlayCount(parent.getId(), now);
+            mediaFileCache.removeMediaFile(parent);
         }
 
         albumRepository.findByArtistAndName(file.getAlbumArtist(), file.getAlbumName()).ifPresent(album -> {
@@ -2225,6 +2284,9 @@ public class MediaFileService {
         mediaFileCache.removeMediaFile(file);
         file.setPresent(false);
         file.setChildrenLastUpdated(Instant.ofEpochMilli(1));
+        if (file.getId() != null) {
+            keepStoredPlayStats(file);
+        }
         mediaFileRepository.save(file);
         coverArtService.delete(EntityType.MEDIA_FILE, file.getId());
 

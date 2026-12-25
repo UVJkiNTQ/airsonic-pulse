@@ -586,7 +586,7 @@ public class JaxbContentService {
         } catch (SecurityException x) {
             // Ignored.
         }
-        child.setTitle(mediaFile.getName());
+        child.setTitle(mediaFile.getDisplayName());
         child.setSortName(mediaFile.getSortName());
         child.setAlbum(mediaFile.getAlbumName());
         child.setArtist(mediaFile.getArtist());

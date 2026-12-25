@@ -203,7 +203,7 @@ public class SubsonicBrowsingController extends AbstractSubsonicController {
         } catch (SecurityException x) {
             // Ignored.
         }
-        directory.setName(dir.getName());
+        directory.setName(dir.getDisplayName());
         directory.setStarred(jaxbWriter.convertDate(mediaFileService.getMediaFileStarredDate(dir, username)));
         directory.setPlayCount((long) dir.getPlayCount());
 

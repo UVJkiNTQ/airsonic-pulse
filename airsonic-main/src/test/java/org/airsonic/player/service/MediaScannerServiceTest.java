@@ -22,13 +22,17 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.nio.file.Path;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
@@ -98,6 +102,13 @@ public class MediaScannerServiceTest {
         testFolders = new ArrayList<>();
     }
 
+    /** A timed-out scan keeps working in the background and blocks the next one until it has ended. */
+    @AfterEach
+    public void waitForTimedOutScan() {
+        ((CompletableFuture<?>) ReflectionTestUtils.getField(mediaScannerService, "lastScan"))
+                .orTimeout(60, TimeUnit.SECONDS).join();
+    }
+
     @Test
     public void testMusicFullScanTimeOut() {
         when(settingsService.getFullScan()).thenReturn(true);
@@ -120,6 +131,10 @@ public class MediaScannerServiceTest {
         // Test that the scan time out is respected
         assertTrue(end - start < 10000);
         verify(indexManager).stopIndexing(any());
+
+        // the timed-out scan is still running, so another one must not start
+        mediaScannerService.scanLibrary();
+        assertFalse(mediaScannerService.isScanning());
     }
 
     @Test

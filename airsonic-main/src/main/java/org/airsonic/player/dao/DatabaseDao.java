@@ -1,20 +1,17 @@
 package org.airsonic.player.dao;
 
 import org.airsonic.player.util.LambdaUtils.ThrowingBiFunction;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.function.Consumer;
 
 @Repository
 public class DatabaseDao {
-    private static final Logger LOG = LoggerFactory.getLogger(DatabaseDao.class);
-
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
@@ -27,8 +24,8 @@ public class DatabaseDao {
     public void importDB(Consumer<Connection> importFunction) {
         try (Connection con = jdbcTemplate.getDataSource().getConnection()) {
             importFunction.accept(con);
-        } catch (Exception e) {
-            LOG.info("DB Import failed!", e);
+        } catch (SQLException e) {
+            throw new IllegalStateException("DB import failed", e);
         }
     }
 }

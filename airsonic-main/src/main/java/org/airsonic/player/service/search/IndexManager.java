@@ -274,17 +274,19 @@ public class IndexManager {
                 LOG.trace("No index for type {}", t);
                 return null;
             }
-            IndexReader indexReader = searcher.getIndexReader();
-            if (!(indexReader instanceof DirectoryReader)) {
-                LOG.warn("Unexpected index type {} for {}", indexReader.getClass(), t);
-                return null;
-            }
             try {
+                IndexReader indexReader = searcher.getIndexReader();
+                if (!(indexReader instanceof DirectoryReader)) {
+                    LOG.warn("Unexpected index type {} for {}", indexReader.getClass(), t);
+                    return null;
+                }
                 Map<String, String> userData = ((DirectoryReader) indexReader).getIndexCommit().getUserData();
                 return Util.stringMapToValidObject(MediaLibraryStatistics.class, userData);
             } catch (IOException | IllegalArgumentException e) {
                 LOG.debug("Exception encountered while fetching index commit data for {}", t, e);
                 return null;
+            } finally {
+                release(t, searcher);
             }
         }).distinct().collect(Collectors.toSet());
 

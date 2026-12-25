@@ -66,6 +66,8 @@ public class MediaScannerService implements SmartLifecycle {
     private final AtomicBoolean shuttingDown = new AtomicBoolean(false);
     private volatile boolean running = false;
     private volatile ForkJoinPool activePool;
+    // the actual work of the last scan; may still be running after that scan has timed out
+    private volatile CompletableFuture<Void> lastScan = CompletableFuture.completedFuture(null);
 
     public MediaScannerService(
         SettingsService settingsService,
@@ -269,6 +271,11 @@ public class MediaScannerService implements SmartLifecycle {
         if (isScanning()) {
             return;
         }
+        if (!lastScan.isDone()) {
+            // Both scans would share the cancel flag, the caches and the index writers.
+            LOG.warn("The previous scan timed out and is still stopping. Not starting a new one.");
+            return;
+        }
         setScanning(true);
         setMediaScanning(true);
 
@@ -309,9 +316,12 @@ public class MediaScannerService implements SmartLifecycle {
         LOG.info("Starting {} scan for {} of {} folder(s), timeout {} s ({}).",
                 isFullScan ? "full" : "quick", foldersToScan.size(), allActiveFolders.size(), timeoutSeconds,
                 timeoutSetting != null ? "from General Settings" : "from AirsonicScanConfig default");
-        CompletableFuture.runAsync(() -> {
+        CompletableFuture<Void> scan = CompletableFuture.runAsync(() -> {
             doScanLibrary(pool, statistics, foldersToScan, isPartialScan);
-        }, pool)
+        }, pool);
+        lastScan = scan;
+        // time out a copy, so that lastScan completes only when the work has really ended
+        scan.copy()
                 .orTimeout(timeoutSeconds, TimeUnit.SECONDS)
                 .whenComplete((r,e) -> {
                     if (e instanceof TimeoutException) {
@@ -579,7 +589,7 @@ public class MediaScannerService implements SmartLifecycle {
                     if (musicFolder.getType() == MusicFolder.Type.MEDIA) {
                         updateAlbum(parent, file, musicFolder, statistics.getScanDate(), albumCount, albums, albumsInDb,
                                 isPartialScan, scannedFolderIdSet);
-                        updateArtist(grandParent, file, musicFolder, statistics.getScanDate(), albumCount, artists);
+                        updateArtist(grandParent, file, musicFolder, statistics.getScanDate(), albumCount, artists, isPartialScan);
                     }
                     statistics.incrementSongs(1);
                 }
@@ -781,9 +791,10 @@ public class MediaScannerService implements SmartLifecycle {
      * @param lastScanned last scanned time
      * @param albumCount  album count
      * @param artists     artists
+     * @param isPartialScan whether only some of the folders are scanned
      */
     private void updateArtist(MediaFile grandParent, MediaFile file, MusicFolder musicFolder, Instant lastScanned,
-            Map<String, AtomicInteger> albumCount, Map<String, Artist> artists) {
+            Map<String, AtomicInteger> albumCount, Map<String, Artist> artists, boolean isPartialScan) {
         if (file.getAlbumArtist() == null || !file.isAudio()) {
             return;
         }
@@ -800,9 +811,9 @@ public class MediaScannerService implements SmartLifecycle {
                 }
             }
 
-            int n = Math.max(Optional.ofNullable(albumCount.get(a.getName())).map(x -> x.get()).orElse(0),
-                    Optional.ofNullable(a.getAlbumCount()).orElse(0));
-            a.setAlbumCount(n);
+            int n = Optional.ofNullable(albumCount.get(a.getName())).map(x -> x.get()).orElse(0);
+            // a partial scan does not see the albums in the other folders, so it can only raise the count
+            a.setAlbumCount(isPartialScan ? Math.max(n, a.getAlbumCount()) : n);
 
             firstEncounter.set(!lastScanned.equals(a.getLastScanned()));
 

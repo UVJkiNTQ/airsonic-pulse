@@ -589,8 +589,6 @@ public class MediaFileServiceTest {
                 (Map<Integer, Pair<Integer, Instant>>) ReflectionTestUtils.getField(mediaFileService, "lastPlayed");
         lastPlayed.put(player.getId(), Pair.of(file.getId(), Instant.now().minusSeconds(10)));
 
-        when(mediaFileRepository.existsById(30)).thenReturn(true);
-
         assertDoesNotThrow(() -> mediaFileService.incrementPlayCount(player, file));
         assertEquals(1, file.getPlayCount());
         assertNotNull(file.getLastPlayed());
@@ -747,29 +745,6 @@ public class MediaFileServiceTest {
         assertEquals("Various Artists", folder.getArtist());
     }
 
-    // getDescendantsOf carries @UnmodifiableResult, which requires every path to be unmodifiable (#380)
-    @SuppressWarnings("ImmutableListMutation") // the rejected add is the assertion
-    @Test
-    public void getDescendantsOfIsUnmodifiableOnEveryPath() {
-        MediaFile extra = new MediaFile();
-
-        MediaFile song = new MediaFile();
-        song.setMediaType(MediaType.MUSIC);
-        List<MediaFile> ofFile = mediaFileService.getDescendantsOf(song, false);
-        assertEquals(List.of(song), ofFile);
-        assertThrows(UnsupportedOperationException.class, () -> ofFile.add(extra));
-
-        // a directory with no children: the repository mock returns an empty list
-        when(settingsService.isFastCacheEnabled()).thenReturn(true);
-        MediaFile directory = new MediaFile();
-        directory.setMediaType(MediaType.DIRECTORY);
-        directory.setFolder(mockedFolder);
-        directory.setPath("empty");
-        List<MediaFile> ofDirectory = mediaFileService.getDescendantsOf(directory, false);
-        assertTrue(ofDirectory.isEmpty());
-        assertThrows(UnsupportedOperationException.class, () -> ofDirectory.add(extra));
-    }
-
     @Test
     public void processCueSheetEntryDoesNotFallbackWhenSingleFileNameMismatches(@TempDir Path tempDir) throws Exception {
         Path albumDir = tempDir.resolve("album");
@@ -874,5 +849,28 @@ public class MediaFileServiceTest {
         directory.setFileSize(4096L);
         directory.setDuration(null);
         assertFalse(MediaFileService.needsMetadataRetry(directory));
+    }
+
+    // getDescendantsOf carries @UnmodifiableResult, which requires every path to be unmodifiable (#380)
+    @SuppressWarnings("ImmutableListMutation") // the rejected add is the assertion
+    @Test
+    public void getDescendantsOfIsUnmodifiableOnEveryPath() {
+        MediaFile extra = new MediaFile();
+
+        MediaFile song = new MediaFile();
+        song.setMediaType(MediaType.MUSIC);
+        List<MediaFile> ofFile = mediaFileService.getDescendantsOf(song, false);
+        assertEquals(List.of(song), ofFile);
+        assertThrows(UnsupportedOperationException.class, () -> ofFile.add(extra));
+
+        // a directory with no children: the repository mock returns an empty list
+        when(settingsService.isFastCacheEnabled()).thenReturn(true);
+        MediaFile directory = new MediaFile();
+        directory.setMediaType(MediaType.DIRECTORY);
+        directory.setFolder(mockedFolder);
+        directory.setPath("empty");
+        List<MediaFile> ofDirectory = mediaFileService.getDescendantsOf(directory, false);
+        assertTrue(ofDirectory.isEmpty());
+        assertThrows(UnsupportedOperationException.class, () -> ofDirectory.add(extra));
     }
 }

@@ -158,6 +158,11 @@ public interface MediaFileRepository extends JpaRepository<MediaFile, Integer> {
 
     @Modifying
     @Transactional
+    @Query("UPDATE MediaFile m SET m.playCount = m.playCount + 1, m.lastPlayed = :lastPlayed WHERE m.id = :id")
+    public int incrementPlayCount(@Param("id") Integer id, @Param("lastPlayed") Instant lastPlayed);
+
+    @Modifying
+    @Transactional
     @Query("UPDATE MediaFile m SET m.present = true, m.lastScanned = :lastScanned WHERE m.folder = :folder AND m.path IN :paths")
     public int markPresent(@Param("folder") MusicFolder folder, @Param("paths") Iterable<String> paths, @Param("lastScanned") Instant lastScanned);
 

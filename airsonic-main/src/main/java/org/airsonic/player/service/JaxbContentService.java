@@ -743,7 +743,6 @@ public class JaxbContentService {
         return buildContributors(mediaFile, null);
     }
 
-    @UnmodifiableResult
     List<Contributor> buildContributors(MediaFile mediaFile, ChildRenderContext ctx) {
         List<org.airsonic.player.domain.Contributor> records = Contributors.split(mediaFile.getContributors());
         if (records.isEmpty()) {

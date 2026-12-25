@@ -1839,6 +1839,20 @@ public class MediaFileService {
         return getCueSheet(media.getFullIndexPath());
     }
 
+    private CueSheet parseExternalCue(Path cue, BufferedInputStream input, Charset charset) throws IOException {
+        // Bound the preflight buffer. Large sheets go through the original streaming parser.
+        int limit = 1024 * 1024;
+        input.mark(limit + 1);
+        byte[] data = input.readNBytes(limit);
+        input.reset();
+        if (data.length < limit && CueParser.isNoncompliantSplit(new String(data, charset), cue,
+                path -> isAudioFile(FilenameUtils.getExtension(path.toString())) && !isExcluded(path))) {
+            LOG.debug("Skipping noncompliant CUE with independent audio files: {}", cue);
+            return null; // getCueSheet retains its existing WARN for the sidecar.
+        }
+        return CueParser.parse(input, charset);
+    }
+
     /**
      * Parses an external {@code .cue} file, detecting BOM/charset and dropping sheets that carry
      * parser warnings.
@@ -1879,9 +1893,11 @@ public class MediaFileService {
 
             // Parse: for BOM files use positioned stream, for others re-open
             if (bomFound) {
-                cueSheet = CueParser.parse(bis, cs);
+                cueSheet = parseExternalCue(cueFile, bis, cs);
             } else {
-                cueSheet = CueParser.parse(cueFile, cs);
+                try (BufferedInputStream input = new BufferedInputStream(Files.newInputStream(cueFile))) {
+                    cueSheet = parseExternalCue(cueFile, input, cs);
+                }
             }
         } catch (IOException e) {
             LOG.warn("Error parsing cuesheet {}, defaulting to UTF-8", cueFile, e);

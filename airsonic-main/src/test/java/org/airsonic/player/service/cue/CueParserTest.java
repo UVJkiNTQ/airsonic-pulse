@@ -608,4 +608,47 @@ public class CueParserTest {
 
         assertNull(parse(cue), "EAC noncompliant multi-file CUE with pregap must be rejected");
     }
+
+    @Test
+    void directivesInsideMultilineTitleDoNotTriggerSplitDetection(@TempDir Path dir) throws IOException {
+        Files.createFile(dir.resolve("first.flac"));
+        Files.createFile(dir.resolve("second.flac"));
+        String cue = """
+                FILE first.flac WAVE
+                  TRACK 01 AUDIO
+                    INDEX 01 00:00:00
+                    TITLE "Example
+                TRACK 02 AUDIO
+                FILE second.flac WAVE
+                INDEX 01 00:00:00
+                End"
+                """;
+
+        assertEquals(1, parse(cue).getFileData().size());
+        assertFalse(CueParser.isNoncompliantSplit(cue, dir.resolve("album.cue"), p -> true));
+    }
+
+    @Test
+    void skipOnlySplitEacWithAllTracksPresent(@TempDir Path dir) throws IOException {
+        Path sheet = dir.resolve("album.cue");
+        String cue = """
+                FILE "01 First.flac" WAVE
+                  TRACK 01 AUDIO
+                    INDEX 01 00:00:00
+                  TRACK 02 AUDIO
+                    INDEX 00 03:48:02
+                FILE "02 Second.flac" WAVE
+                    INDEX 01 00:00:00
+                """;
+        Files.createFile(dir.resolve("01 First.flac"));
+        assertFalse(CueParser.isNoncompliantSplit(cue, sheet, p -> true));
+        Files.createFile(dir.resolve("02 Second.flac"));
+        assertTrue(CueParser.isNoncompliantSplit(cue, sheet, p -> true));
+        assertTrue(CueParser.isNoncompliantSplit(cue.replace("INDEX 00 03:48:02", ""), sheet, p -> true));
+        assertFalse(CueParser.isNoncompliantSplit(cue, sheet, p -> false));
+        assertFalse(CueParser.isNoncompliantSplit(cue.replace("02 Second", "01 First"), sheet, p -> true));
+        assertFalse(CueParser.isNoncompliantSplit(cue
+                .replace("TRACK 02 AUDIO", "").replace("02 Second.flac\" WAVE", "02 Second.flac\" WAVE\nTRACK 02 AUDIO"), sheet, p -> true));
+        assertFalse(CueParser.isNoncompliantSplit(cue.replace("FILE \"02 Second.flac\" WAVE", ""), sheet, p -> true));
+    }
 }

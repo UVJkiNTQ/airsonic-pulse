@@ -15,8 +15,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.Charset;
+import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -69,6 +73,59 @@ public class CueParser {
 
     private static final Set<String> COMPLIANT_FLAGS = Set.of(
             "DCP", "4CH", "PRE", "SCMS", "DATA");
+
+    private static final Pattern SPLIT_FILE = Pattern.compile("(?i)^FILE\\s+(?:\"([^\"]+)\"|(\\S+))\\s+\\S+$");
+    private static final Pattern AUDIO_TRACK = Pattern.compile("(?i)^TRACK\\s+\\d+\\s+AUDIO$");
+    private static final Pattern FIRST_INDEX = Pattern.compile("(?i)^INDEX\\s+0?1\\s+00:00:00$");
+
+    /**
+     * EAC may put the next TRACK (and its INDEX 00) before the FILE switch.
+     * Only bypass parsing if each INDEX 01 starts a distinct, playable sibling.
+     */
+    public static boolean isNoncompliantSplit(String text, Path cue, Predicate<Path> playable) {
+        Set<Path> files = new HashSet<>();
+        int tracks = 0;
+        int starts = 0;
+        boolean crossed = false;
+        var lines = text.lines().iterator();
+        while (lines.hasNext()) {
+            String line = lines.next().strip();
+            if (hasUnclosedQuote(line)) {
+                // Let the full parser handle multiline values that may contain directives.
+                return false;
+            }
+            if (PATTERN_FILE.matcher(line).find()) {
+                Matcher m = SPLIT_FILE.matcher(line);
+                if (!m.matches() || starts != files.size()) {
+                    return false;
+                }
+                try {
+                    Path name = Path.of(m.group(1) != null ? m.group(1) : m.group(2));
+                    if (name.isAbsolute() || name.getNameCount() != 1 || !files.add(cue.resolveSibling(name))) {
+                        return false;
+                    }
+                } catch (InvalidPathException e) {
+                    return false;
+                }
+                crossed |= starts > 0 && tracks > starts;
+            } else if (PATTERN_TRACK.matcher(line).find()) {
+                if (files.isEmpty() || tracks != starts || !AUDIO_TRACK.matcher(line).matches()) {
+                    return false;
+                }
+                tracks++;
+            } else if (PATTERN_INDEX.matcher(line).find()) {
+                if (line.matches("(?i)INDEX\\s+0{1,2}\\s+\\d+:\\d+:\\d+")) {
+                    continue;
+                }
+                if (!FIRST_INDEX.matcher(line).matches() || tracks != starts + 1 || tracks != files.size()) {
+                    return false;
+                }
+                starts++;
+            }
+        }
+        return crossed && starts == tracks && starts == files.size()
+                && files.stream().allMatch(path -> Files.isRegularFile(path) && playable.test(path));
+    }
 
     // ── parser state ────────────────────────────────────────────────────────
 
@@ -205,7 +262,7 @@ public class CueParser {
         }
     }
 
-    private boolean matches(String line, Pattern pattern) {
+    private static boolean matches(String line, Pattern pattern) {
         return pattern.matcher(line).find();
     }
 
@@ -501,7 +558,7 @@ public class CueParser {
     /**
      * Check if a line has an opening quote but no closing quote (multi-line string start).
      */
-    private boolean hasUnclosedQuote(String line) {
+    private static boolean hasUnclosedQuote(String line) {
         String trimmed = line.trim();
         int firstQuote = trimmed.indexOf('"');
         int lastQuote = trimmed.lastIndexOf('"');

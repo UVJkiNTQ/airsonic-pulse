@@ -881,7 +881,7 @@
             ancestors.append(feather.icons.folder.toSvg({class: 'feather-sm'}));
             ancestors.append($("<a>").attr("href", "#").attr("onclick", "getMediaDirectory(" + ancestor.id + ")").text(ancestor.title));
             if (ancestor.title != ancestor.artist && ancestor.entryType == 'DIRECTORY' && ancestor.artist != null) {
-                ancestors.append(" (").append(ancestor.artist).append(")");
+                ancestors.append(" (").append(document.createTextNode(ancestor.artist)).append(")");
             }
             ancestors.append(" » ");
         }
@@ -894,9 +894,9 @@
         } else {
             $("#mediaDirTitle").append(feather.icons.folder.toSvg());
         }
-        $("#mediaDirTitle").append(mediaDir.title);
+        $("#mediaDirTitle").append(document.createTextNode(mediaDir.title));
         if (mediaDir.title != mediaDir.artist && mediaDir.contentType == 'artist') {
-            $("#mediaDirTitle").append(" (").append(mediaDir.artist).append(")");
+            $("#mediaDirTitle").append(" (").append(document.createTextNode(mediaDir.artist || '')).append(")");
         }
     }
 

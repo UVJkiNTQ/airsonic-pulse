@@ -345,7 +345,7 @@ class JaxbContentServiceTest {
         private MediaFile mockTrack(int id, String name, String artist, String albumName) {
             MediaFile t = mock(MediaFile.class);
             when(t.getId()).thenReturn(id);
-            when(t.getName()).thenReturn(name);
+            when(t.getDisplayName()).thenReturn(name);
             when(t.getAlbumName()).thenReturn(albumName);
             when(t.getArtist()).thenReturn(artist);
             when(t.getAlbumArtist()).thenReturn(artist);
@@ -787,7 +787,7 @@ class JaxbContentServiceTest {
             when(mediaFile.getId()).thenReturn(100);
             when(parent.getId()).thenReturn(99);
             when(mediaFileService.isRoot(parent)).thenReturn(false);
-            when(mediaFile.getName()).thenReturn("song.mp3");
+            when(mediaFile.getDisplayName()).thenReturn("song.mp3");
             when(mediaFile.getAlbumName()).thenReturn("Album");
             when(mediaFile.getArtist()).thenReturn("Artist");
             when(mediaFile.isDirectory()).thenReturn(false);
@@ -1120,7 +1120,7 @@ class JaxbContentServiceTest {
             when(song1.getFolder()).thenReturn(folder);
             when(song1.isDirectory()).thenReturn(false);
             when(song1.isFile()).thenReturn(true);
-            when(song1.getName()).thenReturn("a.mp3");
+            when(song1.getDisplayName()).thenReturn("a.mp3");
             lenient().when(song1.getAlbumName()).thenReturn("Album A");
             lenient().when(song1.getAlbumArtist()).thenReturn("Artist A");
             when(song1.getArtist()).thenReturn("Artist A");
@@ -1133,7 +1133,7 @@ class JaxbContentServiceTest {
             when(song2.getFolder()).thenReturn(folder);
             when(song2.isDirectory()).thenReturn(false);
             when(song2.isFile()).thenReturn(true);
-            when(song2.getName()).thenReturn("b.mp3");
+            when(song2.getDisplayName()).thenReturn("b.mp3");
             lenient().when(song2.getAlbumName()).thenReturn("Album A");
             lenient().when(song2.getAlbumArtist()).thenReturn("Artist A");
             when(song2.getArtist()).thenReturn("Artist A");
@@ -1179,7 +1179,7 @@ class JaxbContentServiceTest {
             when(song.getId()).thenReturn(1);
             when(song.isDirectory()).thenReturn(false);
             when(song.isFile()).thenReturn(true);
-            when(song.getName()).thenReturn("a.mp3");
+            when(song.getDisplayName()).thenReturn("a.mp3");
             when(song.getArtist()).thenReturn("Main Artist");
             when(song.getFormat()).thenReturn("mp3");
             when(song.getMediaType()).thenReturn(org.airsonic.player.domain.MediaFile.MediaType.MUSIC);

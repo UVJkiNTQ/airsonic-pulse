@@ -24,7 +24,7 @@ public class MediaFileCoverArtRequest extends CoverArtRequest {
 
     @Override
     public String getAlbum() {
-        return dir.getName();
+        return dir.getDisplayName();
     }
 
     @Override

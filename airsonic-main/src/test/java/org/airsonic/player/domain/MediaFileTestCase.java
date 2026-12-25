@@ -48,6 +48,53 @@ public class MediaFileTestCase {
     }
 
     @Test
+    public void numericAlbumDirectoryUsesAlbumNameUnlessTitled() {
+        MediaFile album = mediaFile("702/1264770", FOLDER, MediaFile.NOT_INDEXED);
+        album.setMediaType(MediaFile.MediaType.ALBUM);
+        assertEquals("1264770", album.getDisplayName());
+        album.setAlbumName(" ");
+        assertEquals("1264770", album.getDisplayName());
+        album.setAlbumName("HAPPY BOUNCE BIRTHDAY");
+        assertEquals("HAPPY BOUNCE BIRTHDAY", album.getDisplayName());
+        album.setTitle(" ");
+        assertEquals("HAPPY BOUNCE BIRTHDAY", album.getDisplayName());
+        album.setTitle("Custom");
+        assertEquals("Custom", album.getDisplayName());
+    }
+
+    @Test
+    public void preserveOtherDirectoryAndTrackNames() {
+        MediaFile file = mediaFile("702/2024 Deluxe", FOLDER, MediaFile.NOT_INDEXED);
+        file.setAlbumName("Album");
+        file.setMediaType(MediaFile.MediaType.ALBUM);
+        assertEquals("2024 Deluxe", file.getDisplayName());
+        file.setPath("1264770");
+        file.setMediaType(MediaFile.MediaType.DIRECTORY);
+        assertEquals("1264770", file.getDisplayName());
+        file.setPath("01.flac");
+        file.setMediaType(MediaFile.MediaType.MUSIC);
+        assertEquals("01", file.getDisplayName());
+    }
+
+    @Test
+    public void numericAlbumDirectoryKeepsNameForSortingAndMatching() {
+        MediaFile album = mediaFile("702/1264770", FOLDER, MediaFile.NOT_INDEXED);
+        album.setMediaType(MediaFile.MediaType.ALBUM);
+        album.setAlbumName("Greatest Hits");
+        assertEquals("1264770", album.getName());
+    }
+
+    @Test
+    public void discAndYearDirectoriesKeepTheirDisplayName() {
+        for (String name : new String[] {"1", "02", "2024"}) {
+            MediaFile album = mediaFile("The Wall/" + name, FOLDER, MediaFile.NOT_INDEXED);
+            album.setMediaType(MediaFile.MediaType.ALBUM);
+            album.setAlbumName("The Wall");
+            assertEquals(name, album.getDisplayName());
+        }
+    }
+
+    @Test
     public void testEqualsWithNullFolderOnEitherSide() {
         MediaFile nullFolder = mediaFile("a.mp3", null, MediaFile.NOT_INDEXED);
         MediaFile withFolder = mediaFile("a.mp3", FOLDER, MediaFile.NOT_INDEXED);

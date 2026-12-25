@@ -224,7 +224,7 @@ public class MediaFileEntry {
     }
 
     public static MediaFileEntry fromMediaFile(MediaFile file, Locale locale, boolean starred, boolean folderAccess, String streamUrl, String remoteStreamUrl, String remoteCoverArtUrl) {
-        return new MediaFileEntry(file.getId(), file.getTrackNumber(), file.getDiscNumber(), file.getName(),
+        return new MediaFileEntry(file.getId(), file.getTrackNumber(), file.getDiscNumber(), file.getDisplayName(),
                 file.getArtist(), file.getAlbumArtist(), file.getAlbumName(), file.getGenre(), file.getYear(), formatBitRate(file),
                 (file.getWidth() != null && file.getHeight() != null) ? file.getWidth() + "x" + file.getHeight() : null,
                 file.getDuration(), file.getFormat(), StringUtil.getMimeType(file.getFormat()), file.getMediaType().toString(),

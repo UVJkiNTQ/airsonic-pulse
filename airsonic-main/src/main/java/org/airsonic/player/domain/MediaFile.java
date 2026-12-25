@@ -24,6 +24,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import org.airsonic.player.build.UnmodifiableResult;
 import org.airsonic.player.util.FileUtil;
 import org.apache.commons.io.FilenameUtils;
+import org.apache.commons.lang3.StringUtils;
 
 import jakarta.persistence.*;
 
@@ -36,6 +37,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * A media file (audio, video or directory) with an assortment of its meta data.
@@ -46,6 +48,9 @@ import java.util.function.Function;
 @Entity
 @Table(name = "media_file")
 public class MediaFile {
+
+    /** Directory names treated as opaque IDs: long enough not to be a disc number or a year. */
+    private static final Pattern NUMERIC_ID = Pattern.compile("[0-9]{5,}");
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -381,6 +386,20 @@ public class MediaFile {
 
     public String getName() {
         return title != null ? title : isDirectory() ? FilenameUtils.getName(path) : FilenameUtils.getBaseName(path);
+    }
+
+    /**
+     * Returns the name to show to users. Same as {@link #getName()}, except that an untitled album directory
+     * named with an opaque numeric ID is shown by its album name. Short numbers are kept, as they are usually
+     * disc numbers or years. Use {@link #getName()} for sorting, grouping and matching.
+     */
+    @JsonIgnore
+    public String getDisplayName() {
+        if (isAlbum() && StringUtils.isBlank(title) && StringUtils.isNotBlank(albumName)
+                && NUMERIC_ID.matcher(FilenameUtils.getName(path)).matches()) {
+            return albumName;
+        }
+        return getName();
     }
 
     public Integer getDiscNumber() {

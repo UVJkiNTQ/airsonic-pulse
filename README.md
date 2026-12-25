@@ -8,7 +8,7 @@ This is a personal fork of Airsonic-Pulse, maintained for my own use. It will be
 
 ## Development
 
-All modifications in this repository are written with **GitHub Copilot**, powered by **DeepSeek V4 Pro**. Changes are not pushed upstream due to potentially unstable quality. These are pragmatic, personal-use patches.
+All modifications in this repository are written with **Agents**, powered by **DeepSeek&Gemini**. Changes are not pushed upstream due to potentially unstable quality. These are pragmatic, personal-use patches.
 
 ## Changelog (from forking)
 
